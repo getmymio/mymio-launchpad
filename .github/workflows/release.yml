@@ -1,0 +1,45 @@
+name: Publish extension
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: getmymio/mymio-app
+          ref: ${{ vars.MYMIO_HOST_SDK_REF || '3687ee26cde5833ed62211516ec608dd95be280a' }}
+          path: host-sdk
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+        working-directory: host-sdk
+      - run: node scripts/build.mjs host-sdk
+      - name: Build release archive
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python -c 'import json,os; assert "v" + json.load(open("mymio-extension.json"))["version"] == os.environ["RELEASE_TAG"]'
+          python scripts/package.py .build/site
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -Fxq "launchpad.zip"; then
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --generate-notes "dist/launchpad.zip"
